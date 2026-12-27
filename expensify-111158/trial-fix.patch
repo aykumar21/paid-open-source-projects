@@ -1,0 +1,81 @@
+diff --git a/src/components/ReportActionItem/TransactionPreview/TransactionPreviewContent.tsx b/src/components/ReportActionItem/TransactionPreview/TransactionPreviewContent.tsx
+index c7b2735a..dfb7521d 100644
+--- a/src/components/ReportActionItem/TransactionPreview/TransactionPreviewContent.tsx
++++ b/src/components/ReportActionItem/TransactionPreview/TransactionPreviewContent.tsx
+@@ -37,7 +37,7 @@ import {canEditMoneyRequest, getReportNameValuePairsCollection, getTransactionDe
+ import {filterRulesForPolicy} from '@libs/RuleUtils';
+ import StringUtils from '@libs/StringUtils';
+ import type {TranslationPathOrText} from '@libs/TransactionPreviewUtils';
+-import {createTransactionPreviewConditionals, getTransactionPreviewTextAndTranslationPaths} from '@libs/TransactionPreviewUtils';
++import {hasFailedSplitScanCreation, createTransactionPreviewConditionals, getTransactionPreviewTextAndTranslationPaths} from '@libs/TransactionPreviewUtils';
+ import {getDescription, isManagedCardTransaction as isCardTransactionUtils, isGPSDistanceRequest, isMapDistanceRequest, isScanning} from '@libs/TransactionUtils';
+ import ViolationsUtils, {filterReceiptViolations} from '@libs/Violations/ViolationsUtils';
+ 
+@@ -200,7 +200,7 @@ function TransactionPreviewContent({
+     const pendingAction = action?.pendingAction;
+     const isIOUSettled = !pendingAction && isSettled(report);
+     const isSettlementOrApprovalPartial = !!report?.pendingFields?.partial;
+-    const isTransactionScanning = isScanning(transaction);
++    const isTransactionScanning = isScanning(transaction) && !hasFailedSplitScanCreation(action, transaction);
+     const displayAmount = isDeleted ? displayDeleteAmountText : displayAmountText;
+     const receiptImages = [{...getThumbnailAndImageURIs(transaction), transaction}];
+     const merchantOrDescription = shouldShowMerchant ? requestMerchant : description || '';
+diff --git a/src/libs/TransactionPreviewUtils.ts b/src/libs/TransactionPreviewUtils.ts
+index 3b0e20d9..fadf0ab4 100644
+--- a/src/libs/TransactionPreviewUtils.ts
++++ b/src/libs/TransactionPreviewUtils.ts
+@@ -49,6 +49,7 @@ import {
+     isMerchantMissing,
+     isOnHold,
+     isPending,
++    isReceiptBeingScanned,
+     isScanning,
+     shouldShowViolation,
+ } from './TransactionUtils';
+@@ -56,6 +57,10 @@ import {compareDuplicateTransactionFields} from './TransactionUtils/duplicates';
+ import {isInvalidMerchantValue} from './ValidationUtils';
+ import {filterReceiptViolations, isHardViolationOrRateDateWarning} from './Violations/ViolationsUtils';
+ 
++function hasFailedSplitScanCreation(action: OnyxEntry<OnyxTypes.ReportAction>, transaction: OnyxEntry<OnyxTypes.Transaction>): boolean {
++    return isReceiptBeingScanned(transaction) && Object.values(action?.errors ?? {}).some((error) => isReceiptError(error) && error.action === CONST.IOU.ACTION_PARAMS.START_SPLIT_BILL);
++}
++
+ const getReviewNavigationRoute = (
+     backTo: string,
+     threadReportID: string,
+@@ -215,7 +220,8 @@ function getTransactionPreviewTextAndTranslationPaths({
+ 
+     // We don't use isOnHold because it's true for duplicated transaction too and we only want to show hold message if the transaction is truly on hold
+     const shouldShowHoldMessage = !(isMoneyRequestSettled && !isSettlementOrApprovalPartial) && !!transaction?.comment?.hold;
+-    const isTransactionScanning = isScanning(transaction);
++    const hasFailedSplitCreation = hasFailedSplitScanCreation(action, transaction);
++    const isTransactionScanning = isScanning(transaction) && !hasFailedSplitCreation;
+     const hasFieldErrors = hasMissingSmartscanFields(transaction, iouReport);
+     const isGroupPolicy = isGroupPolicyUtil(policy);
+ 
+@@ -318,7 +324,7 @@ function getTransactionPreviewTextAndTranslationPaths({
+     let displayAmountText: TranslationPathOrText = isTransactionScanning ? {translationPath: 'iou.receiptStatusTitle'} : {text: convertToDisplayString(amount, requestCurrency)};
+     if (isFetchingWaypoints && !hasLocallyKnownDistance(transaction)) {
+         displayAmountText = {translationPath: 'iou.fieldPending'};
+-    } else if (isFailedScanAmountPlaceholder(transaction, isMoneyRequestSettled)) {
++    } else if (isFailedScanAmountPlaceholder(transaction, isMoneyRequestSettled) || (hasFailedSplitCreation && isAmountMissing(transaction, false))) {
+         displayAmountText = {text: ''};
+     }
+ 
+@@ -440,7 +446,7 @@ function createTransactionPreviewConditionals({
+    the merchant says: "Route pending...", which is already shown in the amount field;
+ */
+     const shouldShowMerchant = !isInvalidMerchantValue(requestMerchant) && !(isFetchingWaypoints && !hasLocallyKnownDistance(transaction));
+-    const shouldShowDescription = !!description && !shouldShowMerchant && !isScanning(transaction);
++    const shouldShowDescription = !!description && !shouldShowMerchant && (!isScanning(transaction) || hasFailedSplitScanCreation(action, transaction));
+ 
+     return {
+         shouldShowSkeleton,
+@@ -547,6 +553,7 @@ function getTransactionPreviewParticipantIDs(report: OnyxEntry<OnyxTypes.Report>
+ }
+ 
+ export {
++    hasFailedSplitScanCreation,
+     getReviewNavigationRoute,
+     getTransactionPreviewParticipantIDs,
+     getTransactionPreviewTextAndTranslationPaths,
