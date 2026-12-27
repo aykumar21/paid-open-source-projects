@@ -1,0 +1,290 @@
+diff --git a/src/components/MoneyRequestConfirmationList/hooks/useConfirmationAmount.ts b/src/components/MoneyRequestConfirmationList/hooks/useConfirmationAmount.ts
+index 98198572..2203ba57 100644
+--- a/src/components/MoneyRequestConfirmationList/hooks/useConfirmationAmount.ts
++++ b/src/components/MoneyRequestConfirmationList/hooks/useConfirmationAmount.ts
+@@ -45,6 +45,9 @@ type UseConfirmationAmountParams = {
+     /** Whether the expense is a scan, whose amount is read off the receipt so it is not split per attendee */
+     isScanRequest: boolean;
+ 
++    /** Whether creating a scanned split failed, so its receipt should not read as scanning */
++    hasSplitCreationFailed?: boolean;
++
+     /** Per-diem sub-rates from the previous render, used to detect rate changes */
+     prevSubRates: SubRates;
+ };
+@@ -68,6 +71,7 @@ function useConfirmationAmount({
+     distanceCurrency,
+     isPerDiemRequest,
+     isScanRequest,
++    hasSplitCreationFailed = false,
+     prevSubRates,
+ }: UseConfirmationAmountParams) {
+     const {translate} = useLocalize();
+@@ -91,7 +95,7 @@ function useConfirmationAmount({
+     if (isDistanceRequestWithPendingRoute) {
+         formattedAmount = '';
+     } else if (isScanning(transaction)) {
+-        formattedAmount = translate('iou.receiptStatusTitle');
++        formattedAmount = hasSplitCreationFailed ? '' : translate('iou.receiptStatusTitle');
+     } else if (isFailedScanAmountPlaceholder(transaction)) {
+         formattedAmount = '';
+     }
+diff --git a/src/components/MoneyRequestConfirmationList/hooks/useConfirmationListData.ts b/src/components/MoneyRequestConfirmationList/hooks/useConfirmationListData.ts
+index 8801c35a..738e5dc0 100644
+--- a/src/components/MoneyRequestConfirmationList/hooks/useConfirmationListData.ts
++++ b/src/components/MoneyRequestConfirmationList/hooks/useConfirmationListData.ts
+@@ -70,6 +70,7 @@ function useConfirmationListDataWithPolicy({
+     canEnterScanFieldsManually = false,
+     siblingTransactions,
+     hasSmartScanFailed,
++    hasSplitCreationFailed = false,
+     shouldHideToSection = false,
+     onConfirm,
+     onSendMoney,
+@@ -155,6 +156,7 @@ function useConfirmationListDataWithPolicy({
+         distanceCurrency,
+         isPerDiemRequest,
+         isScanRequest,
++        hasSplitCreationFailed,
+         prevSubRates,
+     });
+ 
+diff --git a/src/components/MoneyRequestConfirmationList/types.ts b/src/components/MoneyRequestConfirmationList/types.ts
+index 08afd88e..a75767de 100644
+--- a/src/components/MoneyRequestConfirmationList/types.ts
++++ b/src/components/MoneyRequestConfirmationList/types.ts
+@@ -96,6 +96,9 @@ type MoneyRequestConfirmationListProps = {
+     /** Whether smartscan failed on this receipt. */
+     hasSmartScanFailed?: boolean;
+ 
++    /** Whether creating this scanned split failed, so its amount is left empty instead of reading "Scanning…". */
++    hasSplitCreationFailed?: boolean;
++
+     /** The report action being edited from. */
+     reportActionID?: string;
+ 
+diff --git a/src/components/MoneyRequestConfirmationList/variants/ScanConfirmationList.tsx b/src/components/MoneyRequestConfirmationList/variants/ScanConfirmationList.tsx
+index aea49185..5ac5adb5 100644
+--- a/src/components/MoneyRequestConfirmationList/variants/ScanConfirmationList.tsx
++++ b/src/components/MoneyRequestConfirmationList/variants/ScanConfirmationList.tsx
+@@ -19,7 +19,7 @@ import React, {useState} from 'react';
+  * screen and the optional fields collapse behind a show-more button, so it owns that state.
+  */
+ function ScanConfirmationList(props: MoneyRequestConfirmationListProps) {
+-    const {transaction, canEnterScanFieldsManually = false} = props;
++    const {transaction, canEnterScanFieldsManually = false, hasSplitCreationFailed = false} = props;
+ 
+     const isInLandscapeMode = useIsInLandscapeMode();
+ 
+@@ -48,7 +48,8 @@ function ScanConfirmationList(props: MoneyRequestConfirmationListProps) {
+         setRevealedTransactionIDs([...revealedTransactionIDs, transactionID]);
+     }
+ 
+-    const isCompactMode = !showMoreFields && !isInLandscapeMode;
++    // The compact layout promises that the scan will fill in the details, which is no longer true once creating the split failed.
++    const isCompactMode = !showMoreFields && !isInLandscapeMode && !hasSplitCreationFailed;
+ 
+     return (
+         <ConfirmationListLayout
+diff --git a/src/components/ReportActionItem/TransactionPreview/TransactionPreviewContent.tsx b/src/components/ReportActionItem/TransactionPreview/TransactionPreviewContent.tsx
+index c7b2735a..1009d4db 100644
+--- a/src/components/ReportActionItem/TransactionPreview/TransactionPreviewContent.tsx
++++ b/src/components/ReportActionItem/TransactionPreview/TransactionPreviewContent.tsx
+@@ -37,7 +37,7 @@ import {canEditMoneyRequest, getReportNameValuePairsCollection, getTransactionDe
+ import {filterRulesForPolicy} from '@libs/RuleUtils';
+ import StringUtils from '@libs/StringUtils';
+ import type {TranslationPathOrText} from '@libs/TransactionPreviewUtils';
+-import {createTransactionPreviewConditionals, getTransactionPreviewTextAndTranslationPaths} from '@libs/TransactionPreviewUtils';
++import {createTransactionPreviewConditionals, getTransactionPreviewTextAndTranslationPaths, hasFailedSplitScanCreation} from '@libs/TransactionPreviewUtils';
+ import {getDescription, isManagedCardTransaction as isCardTransactionUtils, isGPSDistanceRequest, isMapDistanceRequest, isScanning} from '@libs/TransactionUtils';
+ import ViolationsUtils, {filterReceiptViolations} from '@libs/Violations/ViolationsUtils';
+ 
+@@ -200,7 +200,7 @@ function TransactionPreviewContent({
+     const pendingAction = action?.pendingAction;
+     const isIOUSettled = !pendingAction && isSettled(report);
+     const isSettlementOrApprovalPartial = !!report?.pendingFields?.partial;
+-    const isTransactionScanning = isScanning(transaction);
++    const isTransactionScanning = isScanning(transaction) && !hasFailedSplitScanCreation(action, transaction);
+     const displayAmount = isDeleted ? displayDeleteAmountText : displayAmountText;
+     const receiptImages = [{...getThumbnailAndImageURIs(transaction), transaction}];
+     const merchantOrDescription = shouldShowMerchant ? requestMerchant : description || '';
+diff --git a/src/libs/TransactionPreviewUtils.ts b/src/libs/TransactionPreviewUtils.ts
+index 3b0e20d9..55771a76 100644
+--- a/src/libs/TransactionPreviewUtils.ts
++++ b/src/libs/TransactionPreviewUtils.ts
+@@ -49,6 +49,7 @@ import {
+     isMerchantMissing,
+     isOnHold,
+     isPending,
++    isReceiptBeingScanned,
+     isScanning,
+     shouldShowViolation,
+ } from './TransactionUtils';
+@@ -56,6 +57,14 @@ import {compareDuplicateTransactionFields} from './TransactionUtils/duplicates';
+ import {isInvalidMerchantValue} from './ValidationUtils';
+ import {filterReceiptViolations, isHardViolationOrRateDateWarning} from './Violations/ViolationsUtils';
+ 
++/**
++ * Whether creating a scanned split failed while its receipt was still waiting to be scanned. No scan result may ever arrive for it, so it should not be shown as scanning.
++ * The receipt state is left alone, because the scan can still succeed on the server if only the response was lost.
++ */
++function hasFailedSplitScanCreation(action: OnyxEntry<OnyxTypes.ReportAction>, transaction: OnyxEntry<OnyxTypes.Transaction>): boolean {
++    return isReceiptBeingScanned(transaction) && Object.values(action?.errors ?? {}).some((error) => isReceiptError(error) && error.action === CONST.IOU.ACTION_PARAMS.START_SPLIT_BILL);
++}
++
+ const getReviewNavigationRoute = (
+     backTo: string,
+     threadReportID: string,
+@@ -215,7 +224,8 @@ function getTransactionPreviewTextAndTranslationPaths({
+ 
+     // We don't use isOnHold because it's true for duplicated transaction too and we only want to show hold message if the transaction is truly on hold
+     const shouldShowHoldMessage = !(isMoneyRequestSettled && !isSettlementOrApprovalPartial) && !!transaction?.comment?.hold;
+-    const isTransactionScanning = isScanning(transaction);
++    const hasFailedSplitCreation = hasFailedSplitScanCreation(action, transaction);
++    const isTransactionScanning = isScanning(transaction) && !hasFailedSplitCreation;
+     const hasFieldErrors = hasMissingSmartscanFields(transaction, iouReport);
+     const isGroupPolicy = isGroupPolicyUtil(policy);
+ 
+@@ -318,7 +328,7 @@ function getTransactionPreviewTextAndTranslationPaths({
+     let displayAmountText: TranslationPathOrText = isTransactionScanning ? {translationPath: 'iou.receiptStatusTitle'} : {text: convertToDisplayString(amount, requestCurrency)};
+     if (isFetchingWaypoints && !hasLocallyKnownDistance(transaction)) {
+         displayAmountText = {translationPath: 'iou.fieldPending'};
+-    } else if (isFailedScanAmountPlaceholder(transaction, isMoneyRequestSettled)) {
++    } else if (isFailedScanAmountPlaceholder(transaction, isMoneyRequestSettled) || (hasFailedSplitCreation && isAmountMissing(transaction, false))) {
+         displayAmountText = {text: ''};
+     }
+ 
+@@ -440,7 +450,7 @@ function createTransactionPreviewConditionals({
+    the merchant says: "Route pending...", which is already shown in the amount field;
+ */
+     const shouldShowMerchant = !isInvalidMerchantValue(requestMerchant) && !(isFetchingWaypoints && !hasLocallyKnownDistance(transaction));
+-    const shouldShowDescription = !!description && !shouldShowMerchant && !isScanning(transaction);
++    const shouldShowDescription = !!description && !shouldShowMerchant && (!isScanning(transaction) || hasFailedSplitScanCreation(action, transaction));
+ 
+     return {
+         shouldShowSkeleton,
+@@ -547,6 +557,7 @@ function getTransactionPreviewParticipantIDs(report: OnyxEntry<OnyxTypes.Report>
+ }
+ 
+ export {
++    hasFailedSplitScanCreation,
+     getReviewNavigationRoute,
+     getTransactionPreviewParticipantIDs,
+     getTransactionPreviewTextAndTranslationPaths,
+diff --git a/src/pages/iou/DynamicSplitBillDetailsPage.tsx b/src/pages/iou/DynamicSplitBillDetailsPage.tsx
+index 4822d5c0..2daec763 100644
+--- a/src/pages/iou/DynamicSplitBillDetailsPage.tsx
++++ b/src/pages/iou/DynamicSplitBillDetailsPage.tsx
+@@ -36,6 +36,7 @@ import {getParticipantsOption, getPolicyExpenseReportOption} from '@libs/Options
+ import {getOriginalMessage, isDeletedAction, isMoneyRequestAction} from '@libs/ReportActionsUtils';
+ import {isPolicyExpenseChat} from '@libs/ReportUtils';
+ import type {OptionData} from '@libs/ReportUtils';
++import {hasFailedSplitScanCreation} from '@libs/TransactionPreviewUtils';
+ import {areRequiredFieldsEmpty, hasReceipt, isDistanceRequest as isDistanceRequestUtil, isMapDistanceRequest as isMapDistanceRequestUtil, isScanning} from '@libs/TransactionUtils';
+ 
+ import withReportAndReportActionOrNotFound from '@pages/inbox/report/withReportAndReportActionOrNotFound';
+@@ -162,6 +163,7 @@ function DynamicSplitBillDetailsPage({report, reportAction}: SplitBillDetailsPag
+     const participantsExcludingPayee = participants.filter((participant) => participant.accountID !== reportAction?.actorAccountID);
+ 
+     const hasSmartScanFailed = hasReceipt(transaction) && transaction?.receipt?.state === CONST.IOU.RECEIPT_STATE.SCAN_FAILED;
++    const hasSplitCreationFailed = hasFailedSplitScanCreation(reportAction, transaction);
+     const isDistanceRequest = isDistanceRequestUtil(transaction);
+     const isEditingSplitBill =
+         session?.accountID === actorAccountID && (areRequiredFieldsEmpty(transaction, transactionReport) || (transaction?.amount === 0 && !hasReceipt(transaction))) && !isDistanceRequest;
+@@ -219,7 +221,7 @@ function DynamicSplitBillDetailsPage({report, reportAction}: SplitBillDetailsPag
+                     onBackButtonPress={() => Navigation.goBack(backPath)}
+                 />
+                 <View style={[styles.containerWithSpaceBetween, styles.pointerEventsBoxNone]}>
+-                    {isScanning(transaction) && (
++                    {isScanning(transaction) && !hasSplitCreationFailed && (
+                         <View style={[styles.ph5, styles.pb3, styles.borderBottom]}>
+                             <MoneyRequestHeaderStatusBar
+                                 icon={
+@@ -252,6 +254,7 @@ function DynamicSplitBillDetailsPage({report, reportAction}: SplitBillDetailsPag
+                                 }}
+                                 isEditingSplitBill={isEditingSplitBill}
+                                 hasSmartScanFailed={hasSmartScanFailed}
++                                hasSplitCreationFailed={hasSplitCreationFailed}
+                                 reportID={reportID}
+                                 reportActionID={reportAction?.reportActionID}
+                                 transaction={isEditingSplitBill && draftTransaction ? draftTransaction : transaction}
+diff --git a/tests/unit/TransactionPreviewUtils.test.ts b/tests/unit/TransactionPreviewUtils.test.ts
+index a1bea558..de804942 100644
+--- a/tests/unit/TransactionPreviewUtils.test.ts
++++ b/tests/unit/TransactionPreviewUtils.test.ts
+@@ -7,6 +7,7 @@ import {
+     getTransactionPreviewTextAndTranslationPaths,
+     getUniqueActionErrorsForTransaction,
+     getViolationTranslatePath,
++    hasFailedSplitScanCreation,
+     transactionHasRBR,
+ } from '@libs/TransactionPreviewUtils';
+ import {buildOptimisticTransaction} from '@libs/TransactionUtils';
+@@ -834,6 +835,40 @@ describe('TransactionPreviewUtils', () => {
+         });
+     });
+ 
++    describe('hasFailedSplitScanCreation', () => {
++        const receiptError = (action: string) => ({error: CONST.IOU.RECEIPT_ERROR, source: 'receipt.png', filename: 'receipt.png', action, retryParams: ''});
++        const splitTransaction: Transaction = {
++            ...basicProps.transaction,
++            amount: 0,
++            merchant: CONST.TRANSACTION.PARTIAL_TRANSACTION_MERCHANT,
++            iouRequestType: CONST.IOU.REQUEST_TYPE.SCAN,
++            receipt: {source: 'receipt.png', state: CONST.IOU.RECEIPT_STATE.SCAN_READY},
++        };
++        const failedAction: ReportAction = {...basicProps.action, errors: {error1: receiptError(CONST.IOU.ACTION_PARAMS.START_SPLIT_BILL)}};
++        const getAmountText = (action: ReportAction, transaction: Transaction) =>
++            getTransactionPreviewTextAndTranslationPaths({...basicProps, isBillSplit: true, action, transaction, originalTransaction: undefined}).displayAmountText;
++
++        it('shows an empty amount instead of the scanning status when creating the split failed', () => {
++            expect(hasFailedSplitScanCreation(failedAction, splitTransaction)).toBe(true);
++            expect(getAmountText(failedAction, splitTransaction)).toEqual({text: ''});
++        });
++
++        it('keeps the scanning status while the split is pending', () => {
++            expect(hasFailedSplitScanCreation(basicProps.action, splitTransaction)).toBe(false);
++            expect(getAmountText(basicProps.action, splitTransaction)).toEqual({translationPath: 'iou.receiptStatusTitle'});
++        });
++
++        it('ignores receipt errors from other actions', () => {
++            const otherAction: ReportAction = {...basicProps.action, errors: {error1: receiptError(CONST.IOU.ACTION_PARAMS.REPLACE_RECEIPT)}};
++            expect(hasFailedSplitScanCreation(otherAction, splitTransaction)).toBe(false);
++        });
++
++        it('stops applying once a scan result arrives', () => {
++            const scannedTransaction: Transaction = {...splitTransaction, receipt: {source: 'receipt.png', state: CONST.IOU.RECEIPT_STATE.SCAN_FAILED}};
++            expect(hasFailedSplitScanCreation(failedAction, scannedTransaction)).toBe(false);
++        });
++    });
++
+     describe('getViolationTranslatePath', () => {
+         const message = 'Message';
+         const reviewRequired = {translationPath: 'violations.reviewRequired'};
+diff --git a/tests/unit/hooks/useConfirmationAmount.test.tsx b/tests/unit/hooks/useConfirmationAmount.test.tsx
+index 9e08de84..2f29afbe 100644
+--- a/tests/unit/hooks/useConfirmationAmount.test.tsx
++++ b/tests/unit/hooks/useConfirmationAmount.test.tsx
+@@ -135,6 +135,22 @@ describe('useConfirmationAmount', () => {
+         expect(result.current.formattedAmount).toBe('Scanning…');
+     });
+ 
++    it('formattedAmount is empty string when creating the scanned split failed', () => {
++        // Given a receipt still marked as waiting for its scan, on a split the server never confirmed
++        const transaction = createMock<OnyxTypes.Transaction>({
++            transactionID: 'txn1',
++            amount: 0,
++            receipt: {state: CONST.IOU.RECEIPT_STATE.SCAN_READY, source: 'receipt.png'},
++            comment: {},
++        });
++
++        // When the confirmation amount is computed
++        const {result} = renderHook(() => useConfirmationAmount({...baseParams, iouAmount: 0, transaction, hasSplitCreationFailed: true}), {wrapper: Wrapper});
++
++        // Then it reads neither "Scanning…" nor a zero amount
++        expect(result.current.formattedAmount).toBe('');
++    });
++
+     it('formattedAmount is empty string for a failed-scan amount placeholder', () => {
+         const {result} = renderHook(
+             () =>
